@@ -1,53 +1,292 @@
 # Hệ Thống Báo Cháy & Cảnh Báo Sớm Thông Minh
 
-*Môn học:* Hệ thống nhúng & IoT  
-- **Sinh viên thực hiện:** Lê Văn Đạt  
-- **MSSV:** 23001592  
-- **Lớp:** K68 Kỹ thuật điện tử và tin học  
-- **Kho lưu trữ:** [dat0555/Du-an-cuoi-ky1](https://github.com/dat0555/Du-an-cuoi-ky1)  
-- **Video Demo:** *(Đang cập nhật link)*
+![Phần cứng](https://img.shields.io/badge/Ph%E1%BA%A7n%20c%E1%BB%A9ng-ESP32-red)
+![Framework](https://img.shields.io/badge/Framework-Arduino-orange)
+![Hiển thị](https://img.shields.io/badge/Hi%E1%BB%83n%20th%E1%BB%8B-LCD%20I2C%2016x2-blue)
+![Dự kiến](https://img.shields.io/badge/D%E1%BB%B1%20ki%E1%BA%BFn-MQTT%20%2B%20Node--RED-lightgrey)
 
 ---
 
-## 1. Thông Tin Đề Tài & Tổng Quan Dự Án
+## 1. Thông Tin Đề Tài
 
-**Tên đề tài:** Hệ Thống Báo Cháy & Cảnh Báo Sớm Thông Minh dựa trên ESP32 và Node-RED
-
-Thiết bị IoT giám sát môi trường và cảnh báo cháy sớm phát triển trên vi điều khiển **ESP32**, kết hợp đọc đa cảm biến (lửa IR, khí/gas MQ-2, nhiệt độ & độ ẩm DHT11), hiển thị cục bộ qua **LCD I2C 16x2 (0x27)**, điều khiển cơ cấu chấp hành (**Quạt hút khói/thông gió**, **Bơm nước**, **Còi hú**, **LED cảnh báo**) và truyền dữ liệu lên **EMQX MQTT Broker** phục vụ **Node-RED Dashboard** cùng cảnh báo **Telegram Bot**.
-
----
-
-## 2. Đặt Bài Toán & Tính Ứng Dụng
-
-### 2.1. Vấn đề thực tế
-- Hệ thống báo cháy truyền thống chỉ phát âm thanh tại chỗ, khó nhận biết khi ở xa hoặc đang ngủ.
-- Tỷ lệ báo động giả cao nếu chỉ dựa vào một thông số đơn lẻ.
-- Thiếu phản ứng chủ động tự động thông gió, bơm nước hạ nhiệt hoặc ngắt van gas/nguồn điện.
-
-### 2.2. Mục tiêu giải pháp
-- Giảm báo động giả nhờ lọc nhiễu trung bình 10 mẫu ADC (`readAvg`) và bỏ qua giai đoạn làm nóng MQ-2 (`GAS_WARMUP_MS = 20000 ms`).
-- Cảnh báo tức thì tại chỗ (còi, LED, LCD) và giám sát từ xa qua MQTT + Node-RED.
-- Tự động kích hoạt bơm khi có lửa (`fire`) và quạt khi có khí gas (`gas`).
+- **Tên đề tài:** Hệ Thống Báo Cháy & Cảnh Báo Sớm Thông Minh
+- **Môn học:** Hệ thống nhúng & IoT
+- **Sinh viên thực hiện:** Lê Văn Đạt
+- **MSSV:** 23001592
+- **Lớp:** K68 Kỹ thuật điện tử và tin học
+- **Giảng viên môn học:** *(điền tên giảng viên)*
+- **Kho lưu trữ:** https://github.com/dat0555/Du-an-cuoi-ky1
+- **Video Demo:** *(đang cập nhật link)*
 
 ---
 
-## 3. Tính Sáng Tạo & Điểm Nổi Bật
+## 2. Tổng Quan Dự Án
 
-- **Đánh giá rủi ro đa tầng:** Kết hợp cảm biến lửa (`FIRE_PIN`), khí gas (`GAS_PIN`) và hỗ trợ đảo cực tính đọc lửa (`FIRE_INVERT`).
-- **Tự động hóa hành vi an toàn:** `fire` bật bơm (`pumpOn()`), `gas` bật quạt (`fanOn()`), `alarm = fire || gas` bật còi và LED cảnh báo.
-- **Giám sát lai (Local + Cloud):** Hiển thị LCD I2C mỗi `500 ms`, log Serial `115200` baud, sẵn sàng mở rộng MQTT Publish/Subscribe tới Node-RED và Telegram Bot.
+Đề tài xây dựng một thiết bị cảnh báo cháy và rò rỉ khí gas sử dụng vi điều khiển ESP32. Thiết bị đọc cảm biến lửa, cảm biến khí MQ-2 và cảm biến nhiệt độ, độ ẩm DHT11, sau đó tự động cảnh báo và kích hoạt cơ cấu chấp hành tương ứng.
+
+Hệ thống phản ứng theo 3 tình huống:
+
+| Tình huống | Phản ứng | Trạng thái trên LCD |
+|---|---|---|
+| Phát hiện lửa | Bật bơm nước, còi, LED | `LUA` |
+| Phát hiện khí gas | Bật quạt hút, còi, LED | `GAS` |
+| Có cả lửa và gas | Bật bơm, quạt, còi, LED | `L+G` |
+
+Toàn bộ việc phát hiện và xử lý diễn ra ngay trên thiết bị, không phụ thuộc vào mạng Internet. Phần giám sát từ xa qua MQTT, Node-RED và Telegram là hướng mở rộng, chưa có trong phiên bản firmware hiện tại.
+
+---
+
+## 3. Đặt Bài Toán & Nhu Cầu Thực Tế
+
+### 3.1. Các vấn đề tồn tại
+
+- **Cảnh báo thụ động:** Nhiều thiết bị báo cháy gia dụng chỉ phát âm thanh, không tự xử lý khi không có người ở nhà.
+- **Báo động giả:** Tín hiệu analog dao động do nhiễu; cảm biến MQ-2 cho giá trị chưa ổn định khi mới cấp nguồn.
+- **Thiếu thông tin tại chỗ:** Người dùng nghe còi nhưng không biết là do lửa hay do khí gas.
+- **Khó theo dõi từ xa:** Người dùng đi vắng không nhận được thông báo.
+
+### 3.2. Mục tiêu giải pháp
+
+- Giảm nhiễu bằng cách lấy trung bình 10 mẫu ADC cho mỗi lần đọc.
+- Bỏ qua tín hiệu gas trong 20 giây đầu để cảm biến MQ-2 làm nóng.
+- Tự động bật bơm khi có lửa, bật quạt khi có gas.
+- Hiển thị rõ loại nguy hiểm, nhiệt độ, độ ẩm và giá trị cảm biến trên LCD.
+- Sử dụng linh kiện phổ biến, chi phí thấp, dễ lắp ráp.
 
 ---
 
 ## 4. Kiến Trúc Hệ Thống & Sơ Đồ Khối
 
 ```text
-[Cảm biến Lửa IR (GPIO 35)] ──┐
-[Cảm biến MQ-2 Gas (GPIO 34)] ──┼──> [ESP32 (ADC 12-bit, avg 10)] ──> [LCD I2C 16x2 (GPIO 21, 22)]
-[DHT11 Temp/Hum (GPIO 13)]   ──┘               │     │
-                                               │     ├──> [BUZZER (GPIO 18) & LED_ALARM (GPIO 23)]
-                                               │     ├──> [FAN_A/B (GPIO 26, 25) & PUMP_A/B (GPIO 33, 32)]
-                                               │     └──> [Wi-Fi -> EMQX MQTT Broker]
-                                               │                 │
-                                               │                 ├──> [Node-RED Dashboard]
-                                               │                 └──> [Telegram Bot]
+        KHỐI CẢM BIẾN                 KHỐI XỬ LÝ              KHỐI ĐẦU RA
+
+ [Cảm biến lửa - GPIO 35] ──┐                          ┌──> [LCD I2C 16x2 - GPIO 21, 22]
+ [MQ-2 khí gas - GPIO 34] ──┼──> [      ESP32      ] ──┼──> [Còi - GPIO 18]
+ [DHT11        - GPIO 13] ──┘                          ├──> [LED báo động - GPIO 23]
+                                                       ├──> [Driver -> Quạt - GPIO 26, 25]
+                                                       └──> [Driver -> Bơm  - GPIO 33, 32]
+
+ Hướng mở rộng: ESP32 ──Wi-Fi──> MQTT Broker (EMQX) ──> Node-RED ──> Telegram
+```
+
+**Lưu đồ hoạt động:**
+
+```text
+Khởi động -> Tắt toàn bộ đầu ra -> Khởi tạo DHT11, LCD
+   |
+   v
+[Vòng lặp]
+   ├─ Đọc DHT11 (mỗi 2 giây)
+   ├─ Đọc cảm biến lửa và gas (trung bình 10 mẫu)
+   ├─ Lửa?  -> Bật bơm  : Tắt bơm
+   ├─ Gas?  -> Bật quạt : Tắt quạt   (chỉ xét sau 20 giây)
+   ├─ Lửa hoặc Gas? -> Bật còi, LED : Tắt còi, LED
+   ├─ Cập nhật LCD (mỗi 500 ms)
+   └─ Ghi log Serial
+```
+
+---
+
+## 5. Tính Năng Kỹ Thuật Nổi Bật
+
+- **Lọc nhiễu ADC:** Hàm `readAvg()` lấy trung bình 10 mẫu, mỗi mẫu cách nhau 2 ms.
+- **Làm nóng MQ-2:** Trong `GAS_WARMUP_MS = 20000` ms đầu, hệ thống không báo gas. Cảm biến lửa vẫn hoạt động bình thường.
+- **Hỗ trợ nhiều loại cảm biến lửa:** Cờ `FIRE_INVERT` cho phép dùng cảm biến có giá trị tăng hoặc giảm khi gặp lửa.
+- **Điều khiển độc lập hai cơ cấu:** Bơm phụ thuộc tín hiệu lửa, quạt phụ thuộc tín hiệu gas.
+- **Định thời bằng `millis()`:** DHT11 đọc mỗi 2 giây, LCD cập nhật mỗi 500 ms.
+- **Xử lý lỗi đọc DHT11:** Nếu đọc lỗi, hệ thống giữ giá trị hợp lệ gần nhất; nếu chưa từng đọc được thì hiển thị `--`.
+
+---
+
+## 6. Danh Mục Phần Cứng & Sơ Đồ Đấu Nối GPIO
+
+### 6.1. Bảng linh kiện
+
+| Linh kiện | Thông số | Số lượng | Vai trò |
+|---|---|---|---|
+| ESP32 DevKit | Lõi kép, Wi-Fi, ADC 12-bit | 1 | Điều khiển trung tâm |
+| Cảm biến lửa hồng ngoại | Ngõ ra analog AO | 1 | Phát hiện ngọn lửa |
+| Cảm biến MQ-2 | Ngõ ra analog AO, nguồn 5V | 1 | Phát hiện khí gas, khói |
+| DHT11 | 0–50°C, 20–90% RH | 1 | Đo nhiệt độ, độ ẩm |
+| LCD 16x2 + module I2C | Địa chỉ 0x27 | 1 | Hiển thị thông tin |
+| Còi chủ động (active buzzer) | Kích bằng mức HIGH | 1 | Cảnh báo âm thanh |
+| LED báo động | Kèm điện trở hạn dòng | 1 | Cảnh báo ánh sáng |
+| Module driver động cơ (L298N) | 4 ngõ vào IN1–IN4 | 1 | Lái quạt và bơm |
+| Quạt DC | Theo nguồn của driver | 1 | Hút khí, thông gió |
+| Bơm nước mini DC | Theo nguồn của driver | 1 | Phun nước dập lửa |
+
+### 6.2. Bảng phân bổ chân GPIO
+
+| Thiết bị | Chân GPIO | Chế độ | Chức năng |
+|---|---|---|---|
+| Cảm biến lửa (AO) | 35 | Analog input | Đọc cường độ tín hiệu lửa |
+| Cảm biến MQ-2 (AO) | 34 | Analog input | Đọc nồng độ khí (giá trị thô) |
+| DHT11 | 13 | 1-Wire | Nhiệt độ, độ ẩm |
+| LCD SDA | 21 | I2C | Dữ liệu |
+| LCD SCL | 22 | I2C | Xung nhịp |
+| Còi | 18 | Output | Cảnh báo âm thanh |
+| LED báo động | 23 | Output | Cảnh báo ánh sáng |
+| Quạt IN1 (`FAN_A`) | 26 | Output | HIGH khi bật quạt |
+| Quạt IN2 (`FAN_B`) | 25 | Output | Giữ LOW |
+| Bơm IN3 (`PUMP_A`) | 33 | Output | HIGH khi bật bơm |
+| Bơm IN4 (`PUMP_B`) | 32 | Output | Giữ LOW |
+
+**Lưu ý đấu nối:**
+- GPIO 34 và 35 chỉ làm được ngõ vào và thuộc ADC1, vẫn đọc được khi bật Wi-Fi.
+- ESP32 chỉ chịu tối đa 3.3V ở chân vào. MQ-2 cấp nguồn 5V cần **cầu phân áp** trên chân AO.
+- Quạt và bơm dùng nguồn riêng đủ dòng, **nối chung GND** với ESP32.
+
+### 6.3. Hình ảnh phần cứng thực tế
+
+*(Chèn ảnh chụp mạch: góc nhìn từ trên, cụm cảm biến, LCD, quạt và bơm. Ví dụ: `docs/images/hardware_top.jpg`)*
+
+---
+
+## 7. Giao Diện Điều Khiển & Giám Sát
+
+### 7.1. Màn hình LCD 16x2
+
+```text
+┌────────────────┐
+│T:28C H:70% OK  │   Dòng 1: nhiệt độ, độ ẩm, trạng thái
+│F:3200 G:350    │   Dòng 2: giá trị ADC lửa (F) và gas (G)
+└────────────────┘
+```
+
+*(Các số trong khung chỉ để minh họa bố cục.)*
+
+| Ký hiệu | Ý nghĩa |
+|---|---|
+| `..` | MQ-2 đang làm nóng |
+| `OK` | Bình thường |
+| `LUA` | Phát hiện lửa |
+| `GAS` | Phát hiện khí gas |
+| `L+G` | Phát hiện cả lửa và gas |
+
+### 7.2. Serial Monitor (115200 baud)
+
+```text
+T: <nhiệt độ> | H: <độ ẩm> | Lua(AO): <ADC> | Gas(AO): <ADC> | Lua: <0/1> | Gas: <0/1>
+```
+
+### 7.3. Giám sát từ xa (thiết kế dự kiến, chưa triển khai)
+
+| Topic MQTT dự kiến | Nội dung |
+|---|---|
+| `baochay/telemetry` | Nhiệt độ, độ ẩm, giá trị lửa và gas |
+| `baochay/alarm` | Trạng thái cảnh báo |
+
+Node-RED Dashboard sẽ hiển thị đồng hồ đo, biểu đồ và gửi tin nhắn Telegram khi có cảnh báo.
+
+---
+
+## 8. Cấu Trúc Mã Nguồn & Công Nghệ Sử Dụng
+
+### 8.1. Cấu trúc thư mục
+
+```text
+Du-an-cuoi-ky1/
+├── BaoChay/
+│   └── BaoChay.ino      # Chương trình chính
+├── docs/
+│   └── images/          # Ảnh phần cứng
+└── README.md            # Báo cáo dự án
+```
+
+### 8.2. Các hàm chính
+
+| Hàm | Chức năng |
+|---|---|
+| `setup()` | Cấu hình chân, khởi tạo DHT11, I2C, LCD |
+| `loop()` | Đọc cảm biến, xử lý cảnh báo, hiển thị |
+| `readAvg(pin)` | Đọc ADC trung bình 10 lần |
+| `fanOn()` / `fanOff()` | Bật, tắt quạt |
+| `pumpOn()` / `pumpOff()` | Bật, tắt bơm |
+
+### 8.3. Công nghệ và thư viện
+
+- **Ngôn ngữ:** C++ trên nền Arduino.
+- **Môi trường:** Arduino IDE.
+- **Thư viện:** `DHT sensor library` (Adafruit), `Adafruit Unified Sensor`, `LiquidCrystal I2C`, `Wire`.
+
+---
+
+## 9. Hướng Dẫn Cài Đặt, Biên Dịch & Triển Khai
+
+1. Cài Arduino IDE và gói board **esp32** trong Boards Manager.
+2. Cài các thư viện ở mục 8.3 trong Library Manager.
+3. Đấu nối phần cứng theo bảng ở mục 6.2.
+4. Mở file `.ino`, chọn board **ESP32 Dev Module** và đúng cổng COM.
+5. Nhấn **Upload**, sau đó mở Serial Monitor ở tốc độ **115200**.
+6. Hiệu chỉnh ngưỡng:
+   - Ghi lại giá trị `F` và `G` ở điều kiện bình thường.
+   - Đưa nguồn thử lại gần cảm biến và ghi lại giá trị mới.
+   - Chọn `FIRE_THRESHOLD`, `GAS_THRESHOLD` nằm giữa hai mức.
+   - Nếu giá trị lửa **tăng** khi có lửa, đặt `FIRE_INVERT = true`.
+
+Giá trị mặc định: `FIRE_THRESHOLD = 1500`, `GAS_THRESHOLD = 700`.
+
+---
+
+## 10. Kết Quả Kiểm Thử
+
+*Cột "Kết quả mong đợi" được suy ra từ chương trình. Cột "Kết quả thực tế" điền sau khi chạy thử.*
+
+| Mã TC | Kịch bản | Thao tác | Kết quả mong đợi | Kết quả thực tế | Đánh giá |
+|---|---|---|---|---|---|
+| TC-01 | Khởi động | Cấp nguồn | LCD báo đang khởi động, còi, LED, quạt, bơm tắt | | [ ] |
+| TC-02 | Làm nóng MQ-2 | Quan sát 20 giây đầu | LCD hiện `..`, không báo gas | | [ ] |
+| TC-03 | Bình thường | Không có lửa, gas | LCD hiện `OK`, đầu ra tắt | | [ ] |
+| TC-04 | Phát hiện lửa | Đưa bật lửa đang cháy trước cảm biến | Bơm, còi, LED bật; LCD hiện `LUA` | | [ ] |
+| TC-05 | Phát hiện gas | Đưa nguồn gas lượng nhỏ gần MQ-2, **không có lửa** | Quạt, còi, LED bật; LCD hiện `GAS` | | [ ] |
+| TC-06 | Lửa và gas | Kích hoạt cả hai cảm biến (đặt tách xa nhau) | Bơm, quạt, còi, LED bật; LCD hiện `L+G` | | [ ] |
+| TC-07 | Hết nguy hiểm | Đưa nguồn thử ra xa | Đầu ra tự tắt khi giá trị qua lại ngưỡng | | [ ] |
+| TC-08 | Lỗi DHT11 | Khởi động khi chưa cắm DHT11 | LCD hiện `--`, phần báo cháy vẫn chạy | | [ ] |
+| TC-09 | Log Serial | Mở Serial Monitor | In đủ nhiệt độ, độ ẩm, ADC, trạng thái | | [ ] |
+
+**An toàn khi thử:** không để nguồn lửa gần nguồn gas; thử ở nơi thoáng; giữ nước cách xa mạch điện.
+
+---
+
+## 11. Bảng Thông Số Kỹ Thuật
+
+| Thông số | Giá trị | Ghi chú |
+|---|---|---|
+| Vi điều khiển | ESP32 | |
+| Độ phân giải ADC | 12-bit (0–4095) | `analogReadResolution(12)` |
+| Số mẫu lọc | 10 mẫu, cách 2 ms | Hàm `readAvg()` |
+| Chu kỳ vòng lặp | Khoảng 90 ms trở lên | Ước tính từ các lệnh `delay`, chưa đo |
+| Chu kỳ đọc DHT11 | 2 giây | |
+| Chu kỳ cập nhật LCD | 500 ms | |
+| Thời gian làm nóng MQ-2 | 20 giây | |
+| Ngưỡng lửa | 1500 | Cần hiệu chỉnh |
+| Ngưỡng gas | 700 | Giá trị ADC, không phải ppm |
+| Giao tiếp LCD | I2C, địa chỉ 0x27 | SDA 21, SCL 22 |
+
+---
+
+## 12. Khả Năng Ứng Dụng & Lộ Trình Phát Triển
+
+### 12.1. Khả năng ứng dụng
+
+- Mô hình cảnh báo sớm cho khu bếp, phòng trọ.
+- Mô hình giám sát kho hàng, xưởng nhỏ.
+- Thiết bị thực hành môn Hệ thống nhúng và IoT.
+
+### 12.2. Hạn chế hiện tại
+
+- Chưa có kết nối mạng và thông báo từ xa.
+- Chưa có vùng trễ (hysteresis) nên đầu ra có thể bật tắt liên tục khi giá trị dao động quanh ngưỡng.
+- Nếu DHT11 hỏng giữa chừng, LCD vẫn hiện giá trị cũ.
+- Nhiệt độ mới chỉ để hiển thị, chưa tham gia quyết định báo cháy.
+- Thời gian làm nóng 20 giây là mức rút gọn, MQ-2 cần lâu hơn để ổn định.
+- Đây là mô hình học tập, chưa đạt chuẩn thiết bị an toàn. Quạt dùng động cơ thường có thể phát tia lửa trong môi trường gas, và có thể làm lửa lan nhanh khi đang cháy.
+
+### 12.3. Lộ trình phát triển
+
+- [ ] Kết nối Wi-Fi, gửi dữ liệu qua MQTT lên EMQX.
+- [ ] Xây dựng Node-RED Dashboard và cảnh báo Telegram.
+- [ ] Thêm vùng trễ và xác nhận nhiều lần trước khi báo động.
+- [ ] Kết hợp ngưỡng nhiệt độ để giảm báo động giả.
+- [ ] Thêm van ngắt gas, rơ-le ngắt điện.
+- [ ] Bổ sung nguồn dự phòng và vỏ hộp bảo vệ.
