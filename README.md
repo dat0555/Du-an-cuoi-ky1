@@ -57,32 +57,68 @@ Toàn bộ việc phát hiện và xử lý diễn ra ngay trên thiết bị, k
 
 ## 4. Kiến Trúc Hệ Thống & Sơ Đồ Khối
 
-```text
-        KHỐI CẢM BIẾN                 KHỐI XỬ LÝ              KHỐI ĐẦU RA
+### 4.1. Sơ đồ khối
 
- [Cảm biến lửa - GPIO 35] ──┐                          ┌──> [LCD I2C 16x2 - GPIO 21, 22]
- [MQ-2 khí gas - GPIO 34] ──┼──> [      ESP32      ] ──┼──> [Còi - GPIO 18]
- [DHT11        - GPIO 13] ──┘                          ├──> [LED báo động - GPIO 23]
-                                                       ├──> [Driver -> Quạt - GPIO 26, 25]
-                                                       └──> [Driver -> Bơm  - GPIO 33, 32]
+```mermaid
+flowchart TB
+    subgraph IN["Khối Cảm Biến"]
+        F["Cảm biến lửa<br/>GPIO 35"]
+        G["MQ-2 khí gas<br/>GPIO 34"]
+        D["DHT11<br/>GPIO 13"]
+    end
 
- Hướng mở rộng: ESP32 ──Wi-Fi──> MQTT Broker (EMQX) ──> Node-RED ──> Telegram
+    subgraph CPU["Khối Xử Lý"]
+        E["ESP32<br/>ADC 12-bit, lọc 10 mẫu"]
+    end
+
+    subgraph OUT["Khối Đầu Ra"]
+        L["LCD I2C 16x2<br/>GPIO 21, 22"]
+        B["Còi - GPIO 18<br/>LED - GPIO 23"]
+        DR["Driver động cơ<br/>GPIO 26, 25, 33, 32"]
+        Q["Quạt hút"]
+        P["Bơm nước"]
+    end
+
+    subgraph NET["Hướng Mở Rộng (chưa triển khai)"]
+        M["MQTT Broker EMQX"]
+        N["Node-RED Dashboard"]
+        T["Telegram"]
+    end
+
+    F -->|Analog| E
+    G -->|Analog| E
+    D -->|1-Wire| E
+    E -->|I2C| L
+    E --> B
+    E --> DR
+    DR --> Q
+    DR --> P
+    E -.->|Wi-Fi| M
+    M -.-> N
+    N -.-> T
 ```
 
-**Lưu đồ hoạt động:**
+### 4.2. Lưu đồ hoạt động
 
-```text
-Khởi động -> Tắt toàn bộ đầu ra -> Khởi tạo DHT11, LCD
-   |
-   v
-[Vòng lặp]
-   ├─ Đọc DHT11 (mỗi 2 giây)
-   ├─ Đọc cảm biến lửa và gas (trung bình 10 mẫu)
-   ├─ Lửa?  -> Bật bơm  : Tắt bơm
-   ├─ Gas?  -> Bật quạt : Tắt quạt   (chỉ xét sau 20 giây)
-   ├─ Lửa hoặc Gas? -> Bật còi, LED : Tắt còi, LED
-   ├─ Cập nhật LCD (mỗi 500 ms)
-   └─ Ghi log Serial
+```mermaid
+flowchart TD
+    A(["Khởi động"]) --> B["Tắt toàn bộ đầu ra<br/>Khởi tạo DHT11, LCD"]
+    B --> C["Đọc DHT11 (mỗi 2 giây)"]
+    C --> D["Đọc cảm biến lửa và gas<br/>(trung bình 10 mẫu)"]
+    D --> E{"Có lửa?"}
+    E -->|Có| E1["Bật bơm"]
+    E -->|Không| E2["Tắt bơm"]
+    E1 --> G{"Có gas?<br/>(chỉ xét sau 20 giây)"}
+    E2 --> G
+    G -->|Có| G1["Bật quạt"]
+    G -->|Không| G2["Tắt quạt"]
+    G1 --> H{"Có lửa hoặc gas?"}
+    G2 --> H
+    H -->|Có| H1["Bật còi, LED"]
+    H -->|Không| H2["Tắt còi, LED"]
+    H1 --> I["Cập nhật LCD (mỗi 500 ms)<br/>Ghi log Serial"]
+    H2 --> I
+    I --> C
 ```
 
 ---
