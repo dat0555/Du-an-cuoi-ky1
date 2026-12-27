@@ -79,8 +79,7 @@ flowchart TB
         P["Bơm nước"]
     end
 
-    subgraph NET["Hướng Mở Rộng (chưa triển khai)"]
-        M["MQTT Broker EMQX"]
+    subgraph NET["MQTT và NODE-RED"]
         N["Node-RED Dashboard"]
         T["Telegram"]
     end
