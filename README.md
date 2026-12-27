@@ -3,7 +3,8 @@
 ![Phần cứng](https://img.shields.io/badge/Ph%E1%BA%A7n%20c%E1%BB%A9ng-ESP32-red)
 ![Framework](https://img.shields.io/badge/Framework-Arduino-orange)
 ![Hiển thị](https://img.shields.io/badge/Hi%E1%BB%83n%20th%E1%BB%8B-LCD%20I2C%2016x2-blue)
-![Dự kiến](https://img.shields.io/badge/D%E1%BB%B1%20ki%E1%BA%BFn-MQTT%20%2B%20Node--RED-lightgrey)
+![MQTT](https://img.shields.io/badge/MQTT-EMQX-green)
+![Dashboard](https://img.shields.io/badge/Dashboard-Node--RED-darkred)
 
 ---
 
@@ -32,7 +33,7 @@ Hệ thống phản ứng theo 3 tình huống:
 | Phát hiện khí gas | Bật quạt hút, còi, LED | `GAS` |
 | Có cả lửa và gas | Bật bơm, quạt, còi, LED | `L+G` |
 
-Toàn bộ việc phát hiện và xử lý diễn ra ngay trên thiết bị, không phụ thuộc vào mạng Internet. Phần giám sát từ xa qua MQTT, Node-RED và Telegram là hướng mở rộng, chưa có trong phiên bản firmware hiện tại.
+Việc phát hiện và xử lý diễn ra ngay trên thiết bị. Đồng thời, ESP32 gửi dữ liệu qua Wi-Fi bằng giao thức MQTT lên broker EMQX để người dùng giám sát từ xa trên Node-RED Dashboard.
 
 ---
 
@@ -51,6 +52,7 @@ Toàn bộ việc phát hiện và xử lý diễn ra ngay trên thiết bị, k
 - Bỏ qua tín hiệu gas trong 20 giây đầu để cảm biến MQ-2 làm nóng.
 - Tự động bật bơm khi có lửa, bật quạt khi có gas.
 - Hiển thị rõ loại nguy hiểm, nhiệt độ, độ ẩm và giá trị cảm biến trên LCD.
+- Giám sát từ xa qua MQTT và Node-RED Dashboard.
 - Sử dụng linh kiện phổ biến, chi phí thấp, dễ lắp ráp.
 
 ---
@@ -60,64 +62,86 @@ Toàn bộ việc phát hiện và xử lý diễn ra ngay trên thiết bị, k
 ### 4.1. Sơ đồ khối
 
 ```mermaid
-flowchart TB
-    subgraph IN["Khối Cảm Biến"]
-        F["Cảm biến lửa<br/>GPIO 35"]
-        G["MQ-2 khí gas<br/>GPIO 34"]
-        D["DHT11<br/>GPIO 13"]
+flowchart LR
+    subgraph IN["📡 CẢM BIẾN"]
+        F["🔥 Cảm biến lửa"]
+        G["💨 MQ-2 khí gas"]
+        D["🌡️ DHT11"]
     end
 
-    subgraph CPU["Khối Xử Lý"]
-        E["ESP32<br/>ADC 12-bit, lọc 10 mẫu"]
+    E["🧠 ESP32<br/>Xử lý trung tâm"]
+
+    subgraph OUT["⚙️ CẢNH BÁO & CHẤP HÀNH"]
+        L["📟 LCD I2C 16x2"]
+        B["🔔 Còi và LED"]
+        DR["🔌 Driver L298N"]
+        Q["🌀 Quạt hút"]
+        P["💧 Bơm nước"]
     end
 
-    subgraph OUT["Khối Đầu Ra"]
-        L["LCD I2C 16x2<br/>GPIO 21, 22"]
-        B["Còi - GPIO 18<br/>LED - GPIO 23"]
-        DR["Driver động cơ<br/>GPIO 26, 25, 33, 32"]
-        Q["Quạt hút"]
-        P["Bơm nước"]
+    subgraph NET["☁️ GIÁM SÁT TỪ XA"]
+        M["MQTT Broker<br/>EMQX"]
+        N["Node-RED<br/>Dashboard"]
+        U["👤 Người dùng"]
     end
 
-    subgraph NET["MQTT và NODE-RED"]
-        N["Node-RED Dashboard"]
-        T["Telegram"]
-    end
-
-    F -->|Analog| E
-    G -->|Analog| E
-    D -->|1-Wire| E
-    E -->|I2C| L
+    F --> E
+    G --> E
+    D --> E
+    E --> L
     E --> B
     E --> DR
     DR --> Q
     DR --> P
-    E -.->|Wi-Fi| M
-    M -.-> N
-    N -.-> T
+    E ==>|"Wi-Fi / MQTT"| M
+    M ==> N
+    N ==> U
+
+    classDef sensor fill:#e3f2fd,stroke:#1976d2,color:#0d47a1
+    classDef cpu fill:#fff3e0,stroke:#ef6c00,stroke-width:3px,color:#e65100
+    classDef out fill:#ffebee,stroke:#c62828,color:#b71c1c
+    classDef cloud fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    class F,G,D sensor
+    class E cpu
+    class L,B,DR,Q,P out
+    class M,N,U cloud
 ```
 
-### 4.2. Lưu đồ hoạt động
+### 4.2. Lưu đồ thuật toán
 
 ```mermaid
 flowchart TD
-    A(["Khởi động"]) --> B["Tắt toàn bộ đầu ra<br/>Khởi tạo DHT11, LCD"]
+    A(["▶️ Bắt đầu"]) --> B["Khởi tạo chân, DHT11, LCD<br/>Tắt còi, LED, quạt, bơm<br/>Kết nối Wi-Fi và MQTT"]
     B --> C["Đọc DHT11 (mỗi 2 giây)"]
-    C --> D["Đọc cảm biến lửa và gas<br/>(trung bình 10 mẫu)"]
-    D --> E{"Có lửa?"}
+    C --> D["Đọc cảm biến lửa và gas<br/>Lấy trung bình 10 mẫu"]
+    D --> E{"🔥 Có lửa?"}
     E -->|Có| E1["Bật bơm"]
     E -->|Không| E2["Tắt bơm"]
-    E1 --> G{"Có gas?<br/>(chỉ xét sau 20 giây)"}
-    E2 --> G
+    E1 --> W{"Đã qua<br/>20 giây làm nóng?"}
+    E2 --> W
+    W -->|Chưa| G2["Tắt quạt"]
+    W -->|Rồi| G{"💨 Gas vượt ngưỡng?"}
     G -->|Có| G1["Bật quạt"]
-    G -->|Không| G2["Tắt quạt"]
+    G -->|Không| G2
     G1 --> H{"Có lửa hoặc gas?"}
     G2 --> H
-    H -->|Có| H1["Bật còi, LED"]
-    H -->|Không| H2["Tắt còi, LED"]
-    H1 --> I["Cập nhật LCD (mỗi 500 ms)<br/>Ghi log Serial"]
+    H -->|Có| H1["🚨 Bật còi và LED"]
+    H -->|Không| H2["✅ Tắt còi và LED"]
+    H1 --> I["Cập nhật LCD (mỗi 500 ms)"]
     H2 --> I
-    I --> C
+    I --> J["Gửi dữ liệu lên MQTT<br/>Ghi log Serial"]
+    J --> C
+
+    classDef start fill:#ede7f6,stroke:#5e35b1,color:#311b92
+    classDef step fill:#e3f2fd,stroke:#1976d2,color:#0d47a1
+    classDef ask fill:#fff8e1,stroke:#f9a825,color:#5d4037
+    classDef danger fill:#ffebee,stroke:#c62828,color:#b71c1c
+    classDef safe fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    class A start
+    class B,C,D,I,J step
+    class E,W,G,H ask
+    class E1,G1,H1 danger
+    class E2,G2,H2 safe
 ```
 
 ---
@@ -129,6 +153,7 @@ flowchart TD
 - **Hỗ trợ nhiều loại cảm biến lửa:** Cờ `FIRE_INVERT` cho phép dùng cảm biến có giá trị tăng hoặc giảm khi gặp lửa.
 - **Điều khiển độc lập hai cơ cấu:** Bơm phụ thuộc tín hiệu lửa, quạt phụ thuộc tín hiệu gas.
 - **Định thời bằng `millis()`:** DHT11 đọc mỗi 2 giây, LCD cập nhật mỗi 500 ms.
+- **Giám sát từ xa:** Dữ liệu được gửi qua MQTT và hiển thị trên Node-RED Dashboard.
 - **Xử lý lỗi đọc DHT11:** Nếu đọc lỗi, hệ thống giữ giá trị hợp lệ gần nhất; nếu chưa từng đọc được thì hiển thị `--`.
 
 ---
@@ -150,7 +175,37 @@ flowchart TD
 | Quạt DC | Theo nguồn của driver | 1 | Hút khí, thông gió |
 | Bơm nước mini DC | Theo nguồn của driver | 1 | Phun nước dập lửa |
 
-### 6.2. Bảng phân bổ chân GPIO
+### 6.2. Sơ đồ kết nối
+
+```mermaid
+flowchart LR
+    F["🔥 Cảm biến lửa"] -->|"AO → GPIO 35"| E
+    G["💨 MQ-2"] -->|"AO"| R["Cầu phân áp<br/>10kΩ / 18kΩ"]
+    R -->|"GPIO 34"| E
+    D["🌡️ DHT11"] -->|"DATA → GPIO 13"| E
+
+    E["🧠 ESP32"]
+
+    E -->|"SDA 21, SCL 22"| L["📟 LCD I2C"]
+    E -->|"GPIO 18"| B["🔔 Còi"]
+    E -->|"GPIO 23 + 220Ω"| LED["🔴 LED"]
+    E -->|"IN1 = 26, IN2 = 25"| DR["🔌 L298N"]
+    E -->|"IN3 = 33, IN4 = 32"| DR
+    DR -->|"OUT1, OUT2"| Q["🌀 Quạt"]
+    DR -->|"OUT3, OUT4"| P["💧 Bơm"]
+    PW["🔋 Nguồn động cơ"] --> DR
+
+    classDef sensor fill:#e3f2fd,stroke:#1976d2,color:#0d47a1
+    classDef cpu fill:#fff3e0,stroke:#ef6c00,stroke-width:3px,color:#e65100
+    classDef out fill:#ffebee,stroke:#c62828,color:#b71c1c
+    classDef power fill:#f3e5f5,stroke:#7b1fa2,color:#4a148c
+    class F,G,D sensor
+    class E cpu
+    class L,B,LED,DR,Q,P out
+    class R,PW power
+```
+
+### 6.3. Bảng phân bổ chân GPIO
 
 | Thiết bị | Chân GPIO | Chế độ | Chức năng |
 |---|---|---|---|
@@ -168,10 +223,10 @@ flowchart TD
 
 **Lưu ý đấu nối:**
 - GPIO 34 và 35 chỉ làm được ngõ vào và thuộc ADC1, vẫn đọc được khi bật Wi-Fi.
-- ESP32 chỉ chịu tối đa 3.3V ở chân vào. MQ-2 cấp nguồn 5V cần **cầu phân áp** trên chân AO.
+- ESP32 chỉ chịu tối đa 3.3V ở chân vào. MQ-2 cấp nguồn 5V cần **cầu phân áp** trên chân AO (10kΩ nối tiếp, 18kΩ xuống GND).
 - Quạt và bơm dùng nguồn riêng đủ dòng, **nối chung GND** với ESP32.
 
-### 6.3. Hình ảnh phần cứng thực tế
+### 6.4. Hình ảnh phần cứng thực tế
 
 *(Chèn ảnh chụp mạch: góc nhìn từ trên, cụm cảm biến, LCD, quạt và bơm. Ví dụ: `docs/images/hardware_top.jpg`)*
 
@@ -204,14 +259,32 @@ flowchart TD
 T: <nhiệt độ> | H: <độ ẩm> | Lua(AO): <ADC> | Gas(AO): <ADC> | Lua: <0/1> | Gas: <0/1>
 ```
 
-### 7.3. Giám sát từ xa (thiết kế dự kiến, chưa triển khai)
+### 7.3. Giám sát từ xa qua MQTT và Node-RED
 
-| Topic MQTT dự kiến | Nội dung |
+<!-- Đối chiếu tên topic với code và flow thực tế -->
+
+| Topic MQTT | Nội dung |
 |---|---|
 | `baochay/telemetry` | Nhiệt độ, độ ẩm, giá trị lửa và gas |
 | `baochay/alarm` | Trạng thái cảnh báo |
 
-Node-RED Dashboard sẽ hiển thị đồng hồ đo, biểu đồ và gửi tin nhắn Telegram khi có cảnh báo.
+Node-RED đăng ký (subscribe) các topic trên và hiển thị số liệu, trạng thái cảnh báo trên Dashboard.
+
+```mermaid
+sequenceDiagram
+    participant E as ESP32
+    participant M as EMQX Broker
+    participant N as Node-RED
+    participant U as Người dùng
+    E->>M: Publish dữ liệu cảm biến
+    M->>N: Chuyển tiếp dữ liệu
+    N->>U: Hiển thị Dashboard
+    E->>M: Publish trạng thái cảnh báo
+    M->>N: Chuyển tiếp cảnh báo
+    N->>U: Hiển thị cảnh báo
+```
+
+*(Chèn ảnh chụp Node-RED Dashboard và flow tại đây.)*
 
 ---
 
@@ -223,6 +296,7 @@ Node-RED Dashboard sẽ hiển thị đồng hồ đo, biểu đồ và gửi ti
 Du-an-cuoi-ky1/
 ├── BaoChay/
 │   └── BaoChay.ino      # Chương trình chính
+├── nodered-flow.json    # Flow Node-RED
 ├── docs/
 │   └── images/          # Ảnh phần cứng
 └── README.md            # Báo cáo dự án
@@ -242,7 +316,8 @@ Du-an-cuoi-ky1/
 
 - **Ngôn ngữ:** C++ trên nền Arduino.
 - **Môi trường:** Arduino IDE.
-- **Thư viện:** `DHT sensor library` (Adafruit), `Adafruit Unified Sensor`, `LiquidCrystal I2C`, `Wire`.
+- **Thư viện:** `DHT sensor library` (Adafruit), `Adafruit Unified Sensor`, `LiquidCrystal I2C`, `Wire`, `WiFi`, `PubSubClient`.
+- **Giao thức và giám sát:** MQTT, EMQX Broker, Node-RED Dashboard.
 
 ---
 
@@ -250,7 +325,7 @@ Du-an-cuoi-ky1/
 
 1. Cài Arduino IDE và gói board **esp32** trong Boards Manager.
 2. Cài các thư viện ở mục 8.3 trong Library Manager.
-3. Đấu nối phần cứng theo bảng ở mục 6.2.
+3. Đấu nối phần cứng theo mục 6.2 và 6.3.
 4. Mở file `.ino`, chọn board **ESP32 Dev Module** và đúng cổng COM.
 5. Nhấn **Upload**, sau đó mở Serial Monitor ở tốc độ **115200**.
 6. Hiệu chỉnh ngưỡng:
@@ -261,11 +336,18 @@ Du-an-cuoi-ky1/
 
 Giá trị mặc định: `FIRE_THRESHOLD = 1500`, `GAS_THRESHOLD = 700`.
 
+**Cấu hình MQTT và Node-RED:**
+
+1. Điền tên Wi-Fi, mật khẩu, địa chỉ broker và tài khoản MQTT vào chương trình. Không đưa mật khẩu thật lên GitHub.
+2. Cài Node-RED và gói `node-red-dashboard`.
+3. Import file `nodered-flow.json`, cấu hình node `mqtt-broker`, nhấn **Deploy**.
+4. Mở Dashboard tại `http://<địa-chỉ-node-red>:1880/ui`.
+
 ---
 
 ## 10. Kết Quả Kiểm Thử
 
-*Cột "Kết quả mong đợi" được suy ra từ chương trình. Cột "Kết quả thực tế" điền sau khi chạy thử.*
+*Cột "Kết quả mong đợi" được suy ra theo thiết kế. Cột "Kết quả thực tế" điền sau khi chạy thử.*
 
 | Mã TC | Kịch bản | Thao tác | Kết quả mong đợi | Kết quả thực tế | Đánh giá |
 |---|---|---|---|---|---|
@@ -278,6 +360,9 @@ Giá trị mặc định: `FIRE_THRESHOLD = 1500`, `GAS_THRESHOLD = 700`.
 | TC-07 | Hết nguy hiểm | Đưa nguồn thử ra xa | Đầu ra tự tắt khi giá trị qua lại ngưỡng | | [ ] |
 | TC-08 | Lỗi DHT11 | Khởi động khi chưa cắm DHT11 | LCD hiện `--`, phần báo cháy vẫn chạy | | [ ] |
 | TC-09 | Log Serial | Mở Serial Monitor | In đủ nhiệt độ, độ ẩm, ADC, trạng thái | | [ ] |
+| TC-10 | Kết nối MQTT | Cấp nguồn khi có Wi-Fi | ESP32 kết nối broker, dữ liệu xuất hiện trên topic | | [ ] |
+| TC-11 | Node-RED Dashboard | Kích hoạt cảm biến | Dashboard cập nhật giá trị và cảnh báo | | [ ] |
+| TC-12 | Mất mạng | Tắt Wi-Fi rồi thử cảm biến | Còi, LED, quạt, bơm vẫn hoạt động | | [ ] |
 
 **An toàn khi thử:** không để nguồn lửa gần nguồn gas; thử ở nơi thoáng; giữ nước cách xa mạch điện.
 
@@ -310,18 +395,40 @@ Giá trị mặc định: `FIRE_THRESHOLD = 1500`, `GAS_THRESHOLD = 700`.
 
 ### 12.2. Hạn chế hiện tại
 
-- Chưa có kết nối mạng và thông báo từ xa.
+- Phần giám sát từ xa phụ thuộc vào Wi-Fi và broker.
 - Chưa có vùng trễ (hysteresis) nên đầu ra có thể bật tắt liên tục khi giá trị dao động quanh ngưỡng.
 - Nếu DHT11 hỏng giữa chừng, LCD vẫn hiện giá trị cũ.
 - Nhiệt độ mới chỉ để hiển thị, chưa tham gia quyết định báo cháy.
 - Thời gian làm nóng 20 giây là mức rút gọn, MQ-2 cần lâu hơn để ổn định.
 - Đây là mô hình học tập, chưa đạt chuẩn thiết bị an toàn. Quạt dùng động cơ thường có thể phát tia lửa trong môi trường gas, và có thể làm lửa lan nhanh khi đang cháy.
 
-### 12.3. Lộ trình phát triển
+### 12.3. Hướng phát triển
 
-- [ ] Kết nối Wi-Fi, gửi dữ liệu qua MQTT lên EMQX.
-- [ ] Xây dựng Node-RED Dashboard và cảnh báo Telegram.
+**Ngắn hạn**
+- [ ] Gửi cảnh báo qua Telegram Bot.
+- [ ] Điều khiển quạt, bơm và chỉnh ngưỡng từ Node-RED.
 - [ ] Thêm vùng trễ và xác nhận nhiều lần trước khi báo động.
-- [ ] Kết hợp ngưỡng nhiệt độ để giảm báo động giả.
-- [ ] Thêm van ngắt gas, rơ-le ngắt điện.
-- [ ] Bổ sung nguồn dự phòng và vỏ hộp bảo vệ.
+- [ ] Bảo mật kết nối bằng MQTT qua TLS.
+
+**Dài hạn**
+- [ ] Lưu lịch sử dữ liệu vào cơ sở dữ liệu (InfluxDB) để vẽ xu hướng.
+- [ ] Kết nối nhiều thiết bị ở nhiều phòng trên một Dashboard.
+- [ ] Cập nhật firmware từ xa (OTA).
+- [ ] Ứng dụng học máy phân biệt cháy thật và báo động giả.
+- [ ] Thêm van ngắt gas, rơ-le ngắt điện, pin dự phòng và vỏ hộp bảo vệ.
+
+---
+
+## 13. Tài Liệu Tham Khảo
+
+1. Espressif Systems, [ESP32 Series Datasheet](https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf).
+2. Espressif Systems, [Arduino-ESP32 Documentation](https://docs.espressif.com/projects/arduino-esp32/en/latest/).
+3. Hanwei Electronics, [MQ-2 Gas Sensor Datasheet](https://www.pololu.com/file/0J309/MQ2.pdf).
+4. STMicroelectronics, [L298 Dual Full-Bridge Driver Datasheet](https://www.st.com/resource/en/datasheet/l298.pdf).
+5. Adafruit, [DHT Sensor Library](https://github.com/adafruit/DHT-sensor-library).
+6. J. Rickman, [LiquidCrystal_I2C Library](https://github.com/johnrickman/LiquidCrystal_I2C).
+7. N. O'Leary, [PubSubClient Library](https://github.com/knolleary/pubsubclient).
+8. OASIS, [MQTT Version 3.1.1](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/mqtt-v3.1.1.html).
+9. EMQ Technologies, [EMQX Documentation](https://docs.emqx.com/).
+10. OpenJS Foundation, [Node-RED Documentation](https://nodered.org/docs/).
+11. [node-red-dashboard](https://flows.nodered.org/node/node-red-dashboard).
